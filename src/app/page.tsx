@@ -1,303 +1,401 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
 
-const moods = [
-  { emoji: "😊", name: "Happy", color: "#FFF0CC" },
-  { emoji: "😌", name: "Calm", color: "#E4F1E7" },
-  { emoji: "😐", name: "Okay", color: "#EAE6FA" },
-  { emoji: "😔", name: "Sad", color: "#E4EAFB" },
-  { emoji: "😰", name: "Stressed", color: "#FCE3E7" },
-  { emoji: "😴", name: "Tired", color: "#F0E3F5" },
-];
-
-const initialFriends = [
-  {
-    name: "Sophia",
-    emoji: "👩🏻",
-    mood: "Sad",
-    status: "Feeling a little lonely today.",
-    color: "#E4EAFB",
-  },
-  {
-    name: "Mia",
-    emoji: "👩🏽",
-    mood: "Happy",
-    status: "Had such a good day!",
-    color: "#FFF0CC",
-  },
-  {
-    name: "Emma",
-    emoji: "👩🏼",
-    mood: "Tired",
-    status: "School has been exhausting.",
-    color: "#F0E3F5",
-  },
-];
+type FriendGroup = {
+  id: string;
+  name: string;
+  invite_code: string;
+};
 
 export default function Home() {
-  const [myMood, setMyMood] = useState("Happy");
-  const [friends] = useState(initialFriends);
-  const [message, setMessage] = useState("");
-  const [selectedFriend, setSelectedFriend] = useState("");
-  const [sent, setSent] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [isSignup, setIsSignup] = useState(false);
 
-  const [note, setNote] = useState("");
-  const [moodSaved, setMoodSaved] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
 
-  function sendCheckIn() {
-    if (!message.trim()) return;
-    setSent(true);
-    setMessage("");
+  const [groups, setGroups] = useState<FriendGroup[]>([]);
+  const [groupName, setGroupName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setUser(data.session?.user ?? null);
+      setLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setUser(session?.user ?? null);
+      }
+    );
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  async function loadGroups() {
+    const { data, error } = await supabase
+      .from("group_members")
+      .select("groups(id, name, invite_code)");
+
+    if (error) {
+      setError(error.message);
+      return;
+    }
+
+    const foundGroups = (data ?? [])
+      .map((item) => item.groups)
+      .filter((group): group is FriendGroup => group !== null);
+
+    setGroups(foundGroups);
+  }
+
+  useEffect(() => {
+    if (user) {
+      loadGroups();
+    } else {
+      setGroups([]);
+    }
+  }, [user]);
+
+  async function handleAuth() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+
+    try {
+      if (isSignup) {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              display_name: displayName.trim(),
+            },
+          },
+        });
+
+        if (error) throw error;
+
+        if (data.session) {
+          setNotice("Welcome to Closer! Your account is ready 💗");
+        } else {
+          setNotice(
+            "Account created! Please check your email to confirm your account."
+          );
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
+
+        if (error) throw error;
+
+        setNotice("Welcome back! 💗");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createGroup() {
+    if (!groupName.trim()) return;
+
+    setError("");
+    setNotice("");
+    setBusy(true);
+
+    try {
+      const { error } = await supabase.rpc("create_group", {
+        group_name: groupName.trim(),
+      });
+
+      if (error) throw error;
+
+      setGroupName("");
+      setNotice("Your group has been created! 💗");
+      await loadGroups();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create group.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function joinGroup() {
+    if (!inviteCode.trim()) return;
+
+    setError("");
+    setNotice("");
+    setBusy(true);
+
+    try {
+      const { error } = await supabase.rpc("join_group", {
+        code: inviteCode.trim(),
+      });
+
+      if (error) throw error;
+
+      setInviteCode("");
+      setNotice("You joined the group! Welcome 💗");
+      await loadGroups();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join group.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    await supabase.auth.signOut();
+    setNotice("You've logged out.");
+  }
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        Loading Closer... 💗
+      </main>
+    );
   }
 
   return (
     <main className="min-h-screen bg-[#FAF8FC] text-[#343044]">
-
-      {/* Navigation */}
-      <nav className="sticky top-0 z-30 border-b border-[#EEEAF2] bg-white/90 px-6 py-4 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <h1 className="text-3xl font-bold tracking-tight text-[#8E79B8]">
+      <nav className="border-b border-[#EEEAF2] bg-white px-6 py-5">
+        <div className="mx-auto flex max-w-5xl items-center justify-between">
+          <h1 className="text-3xl font-bold text-[#8E79B8]">
             closer<span className="text-[#E9A8BB]">.</span>
           </h1>
 
-          <div className="flex items-center gap-5 text-sm">
-            <a href="#" className="font-medium text-[#8E79B8]">
-              Home
-            </a>
-            <a href="#friends" className="hidden text-gray-500 sm:block">
-              Friends
-            </a>
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EEE6FA] text-lg">
-              👤
-            </div>
-          </div>
+          {user && (
+            <button
+              onClick={logout}
+              className="rounded-xl bg-[#F0EAF8] px-4 py-2 text-sm font-medium text-[#8069A5]"
+            >
+              Log out
+            </button>
+          )}
         </div>
       </nav>
 
-      <div className="mx-auto max-w-6xl px-5 py-10">
+      <div className="mx-auto max-w-5xl px-5 py-12">
 
-        {/* Welcome */}
-        <section className="mb-9">
-          <p className="mb-2 text-sm font-medium tracking-wider text-[#9B8BAA]">
-            YOUR LITTLE CORNER OF THE INTERNET 💗
-          </p>
+        {!user ? (
+          <div className="mx-auto max-w-md rounded-3xl border border-[#EEE7F4] bg-white p-8 shadow-sm">
 
-          <h2 className="text-3xl font-bold sm:text-4xl">
-            Good morning, Alex ☀️
-          </h2>
-
-          <p className="mt-2 text-gray-500">
-            A little check-in can mean a lot.
-          </p>
-        </section>
-
-        {/* Mood selector */}
-        <section className="mb-8 rounded-3xl border border-[#EEE7F4] bg-white p-6 shadow-sm sm:p-8">
-          <div className="mb-6">
-            <h3 className="text-xl font-semibold">
-              How are you feeling today?
-            </h3>
-            <p className="mt-1 text-sm text-gray-500">
-              Your feelings deserve a little space.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-            {moods.map((mood) => (
-              <button
-                key={mood.name}
-                onClick={() => {
-                  setMyMood(mood.name);
-                  setMoodSaved(false);
-                }}
-                className={`rounded-2xl p-4 transition hover:-translate-y-1 ${
-                  myMood === mood.name
-                    ? "ring-2 ring-[#A48CC8]"
-                    : "border border-gray-100"
-                }`}
-                style={{ backgroundColor: mood.color }}
-              >
-                <div className="text-3xl">{mood.emoji}</div>
-                <div className="mt-2 text-sm font-medium">
-                  {mood.name}
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            value={note}
-            onChange={(e) => {
-              setNote(e.target.value);
-              setMoodSaved(false);
-            }}
-            maxLength={120}
-            placeholder="Want to share a little more? (Optional)"
-            className="mt-5 w-full resize-none rounded-xl border border-gray-200 p-4 text-sm outline-none focus:border-[#A48CC8]"
-            rows={2}
-          />
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[#8E79B8]">
-              Your mood: {myMood} 💗
-            </p>
-
-            <button
-              onClick={() => setMoodSaved(true)}
-              className="rounded-xl bg-[#927CB5] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#80699F]"
-            >
-              Save my mood
-            </button>
-          </div>
-
-          {moodSaved && (
-            <p className="mt-3 text-sm text-green-700">
-              ✓ Your mood has been saved in this demo!
-            </p>
-          )}
-        </section>
-
-        {/* Friends */}
-        <section id="friends" className="mb-8">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-2xl font-bold">Your people 💗</h3>
-              <p className="mt-1 text-sm text-gray-500">
-                Your friends are a little closer here.
+            <div className="mb-7 text-center">
+              <div className="mb-4 text-5xl">💗</div>
+              <h2 className="text-3xl font-bold">
+                {isSignup ? "Join Closer" : "Welcome back"}
+              </h2>
+              <p className="mt-2 text-sm text-gray-500">
+                {isSignup
+                  ? "A little closer, every day."
+                  : "Your people are waiting for you."}
               </p>
             </div>
 
-            <span className="rounded-full bg-[#EEE6FA] px-4 py-2 text-sm text-[#8069A5]">
-              The Girls · 4 members
-            </span>
-          </div>
+            {isSignup && (
+              <input
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Your name"
+                maxLength={40}
+                className="mb-3 w-full rounded-xl border border-gray-200 p-4 outline-none focus:border-[#A48CC8]"
+              />
+            )}
 
-          <div className="grid gap-4 md:grid-cols-3">
-            {friends.map((friend) => (
-              <div
-                key={friend.name}
-                className="rounded-3xl border border-[#EEE7F4] bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-md"
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className="flex h-12 w-12 items-center justify-center rounded-full text-2xl"
-                    style={{ backgroundColor: friend.color }}
-                  >
-                    {friend.emoji}
-                  </div>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email address"
+              autoComplete="email"
+              className="mb-3 w-full rounded-xl border border-gray-200 p-4 outline-none focus:border-[#A48CC8]"
+            />
 
-                  <div>
-                    <h4 className="font-semibold">{friend.name}</h4>
-                    <p className="text-xs text-gray-400">
-                      {friend.mood}
-                    </p>
-                  </div>
-                </div>
-
-                <p className="my-5 text-sm text-gray-500">
-                  {friend.status}
-                </p>
-
-                <button
-                  onClick={() => {
-                    setSelectedFriend(friend.name);
-                    setSent(false);
-                  }}
-                  className="w-full rounded-xl bg-[#F0EAF8] py-3 text-sm font-semibold text-[#8069A5] transition hover:bg-[#E8DDF5]"
-                >
-                  💗 Check in
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Friendship prompt */}
-        <section className="rounded-3xl bg-gradient-to-r from-[#EDE5F8] to-[#FCEAF0] p-7 sm:p-9">
-          <p className="text-sm font-medium text-[#9277B0]">
-            A LITTLE REMINDER ✨
-          </p>
-
-          <h3 className="mt-2 text-2xl font-bold">
-            Small moments make strong friendships.
-          </h3>
-
-          <p className="mt-2 text-sm text-[#806E91]">
-            Reach out, share a smile, and remind someone they're not alone.
-          </p>
-        </section>
-
-        <footer className="py-10 text-center text-sm text-gray-400">
-          made with 💗 · closer
-        </footer>
-      </div>
-
-      {/* Check-in popup */}
-      {selectedFriend && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-5">
-          <div className="w-full max-w-md rounded-3xl bg-white p-7 shadow-xl">
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Password (at least 8 characters)"
+              autoComplete={isSignup ? "new-password" : "current-password"}
+              className="mb-5 w-full rounded-xl border border-gray-200 p-4 outline-none focus:border-[#A48CC8]"
+            />
 
             <button
-              onClick={() => setSelectedFriend("")}
-              className="float-right text-gray-400"
+              onClick={handleAuth}
+              disabled={
+                busy ||
+                !email.trim() ||
+                password.length < 8 ||
+                (isSignup && !displayName.trim())
+              }
+              className="w-full rounded-xl bg-[#927CB5] py-4 font-semibold text-white transition hover:bg-[#80699F] disabled:opacity-40"
             >
-              ✕
+              {busy
+                ? "Please wait..."
+                : isSignup
+                  ? "Create my account 💗"
+                  : "Log in"}
             </button>
 
-            <h3 className="text-2xl font-bold">
-              Check in with {selectedFriend} 💗
-            </h3>
-
-            <p className="mb-5 mt-2 text-sm text-gray-500">
-              Sometimes knowing someone cares makes all the difference.
+            <p className="mt-6 text-center text-sm text-gray-500">
+              {isSignup
+                ? "Already have an account?"
+                : "Don't have an account yet?"}
+              {" "}
+              <button
+                onClick={() => {
+                  setIsSignup(!isSignup);
+                  setError("");
+                  setNotice("");
+                }}
+                className="font-semibold text-[#8E79B8]"
+              >
+                {isSignup ? "Log in" : "Sign up"}
+              </button>
             </p>
+          </div>
+        ) : (
+          <>
+            <section className="mb-10">
+              <p className="mb-2 text-sm text-[#9B8BAA]">
+                YOUR LITTLE CORNER OF THE INTERNET 💗
+              </p>
+              <h2 className="text-3xl font-bold sm:text-4xl">
+                Welcome to Closer ☀️
+              </h2>
+              <p className="mt-2 text-gray-500">
+                Logged in as {user.email}
+              </p>
+            </section>
 
-            {sent ? (
-              <div className="rounded-2xl bg-[#E9F4E9] p-5 text-center text-green-800">
-                <div className="text-3xl">💗</div>
-                Your message was added to this demo!
-              </div>
-            ) : (
-              <>
-                <div className="mb-4 flex flex-col gap-2">
-                  {[
-                    "Hey, I'm here if you need me 💗",
-                    "Want to talk about it? 🫂",
-                    "Want to hang out sometime? ☀️",
-                  ].map((text) => (
-                    <button
-                      key={text}
-                      onClick={() => setMessage(text)}
-                      className="rounded-xl bg-[#F6F2FA] p-3 text-left text-sm hover:bg-[#EEE6FA]"
-                    >
-                      {text}
-                    </button>
-                  ))}
-                </div>
+            <section className="mb-7 grid gap-5 md:grid-cols-2">
 
-                <textarea
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Write your own message..."
-                  className="w-full rounded-xl border border-gray-200 p-3 text-sm outline-none focus:border-[#A48CC8]"
-                  rows={3}
+              <div className="rounded-3xl border border-[#EEE7F4] bg-white p-6 shadow-sm">
+                <div className="mb-4 text-3xl">✨</div>
+                <h3 className="text-xl font-bold">Create a group</h3>
+                <p className="mb-5 mt-2 text-sm text-gray-500">
+                  Make a little space for your favorite people.
+                </p>
+
+                <input
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Group name"
+                  maxLength={40}
+                  className="mb-3 w-full rounded-xl border border-gray-200 p-3 outline-none focus:border-[#A48CC8]"
                 />
 
                 <button
-                  onClick={sendCheckIn}
-                  disabled={!message.trim()}
-                  className="mt-4 w-full rounded-xl bg-[#927CB5] py-3 font-semibold text-white transition hover:bg-[#80699F] disabled:opacity-40"
+                  onClick={createGroup}
+                  disabled={busy || groupName.trim().length < 2}
+                  className="w-full rounded-xl bg-[#927CB5] py-3 font-semibold text-white disabled:opacity-40"
                 >
-                  Send some love 💗
+                  Create my group 💗
                 </button>
-              </>
-            )}
+              </div>
+
+              <div className="rounded-3xl border border-[#EEE7F4] bg-white p-6 shadow-sm">
+                <div className="mb-4 text-3xl">🫂</div>
+                <h3 className="text-xl font-bold">Join a group</h3>
+                <p className="mb-5 mt-2 text-sm text-gray-500">
+                  Have an invitation code? Join your friends!
+                </p>
+
+                <input
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder="Enter invitation code"
+                  className="mb-3 w-full rounded-xl border border-gray-200 p-3 outline-none focus:border-[#A48CC8]"
+                />
+
+                <button
+                  onClick={joinGroup}
+                  disabled={busy || !inviteCode.trim()}
+                  className="w-full rounded-xl bg-[#F0EAF8] py-3 font-semibold text-[#8069A5] disabled:opacity-40"
+                >
+                  Join group
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-3xl border border-[#EEE7F4] bg-white p-6 shadow-sm">
+              <h3 className="mb-5 text-2xl font-bold">
+                Your groups 💗
+              </h3>
+
+              {groups.length === 0 ? (
+                <div className="rounded-2xl bg-[#FAF8FC] p-8 text-center">
+                  <div className="mb-3 text-4xl">👥</div>
+                  <p className="font-semibold">Your groups will appear here.</p>
+                  <p className="mt-2 text-sm text-gray-500">
+                    Create your first group or join a friend's group.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {groups.map((group) => (
+                    <div
+                      key={group.id}
+                      className="rounded-2xl bg-[#FAF8FC] p-5"
+                    >
+                      <h4 className="font-bold">{group.name}</h4>
+                      <p className="mt-2 text-xs text-gray-500">
+                        Invitation code
+                      </p>
+                      <div className="mt-1 flex items-center justify-between gap-3">
+                        <code className="font-semibold text-[#8069A5]">
+                          {group.invite_code}
+                        </code>
+                        <button
+                          onClick={() =>
+                            navigator.clipboard.writeText(group.invite_code)
+                          }
+                          className="rounded-lg bg-[#EDE5F8] px-3 py-2 text-xs font-semibold text-[#8069A5]"
+                        >
+                          Copy code
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {(error || notice) && (
+          <div
+            role="status"
+            className={`mx-auto mt-5 max-w-md rounded-xl p-4 text-center text-sm ${
+              error
+                ? "bg-red-50 text-red-700"
+                : "bg-green-50 text-green-700"
+            }`}
+          >
+            {error || notice}
           </div>
-        </div>
-      )}
+        )}
+
+        <footer className="py-12 text-center text-sm text-gray-400">
+          made with 💗 · closer
+        </footer>
+      </div>
     </main>
   );
 }
-
