@@ -43,22 +43,28 @@ export default function Home() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
-  async function loadGroups() {
-    const { data, error } = await supabase
-      .from("group_members")
-      .select("groups(id, name, invite_code)");
+  
+async function loadGroups() {
+  const { data, error } = await supabase
+    .from("group_members")
+    .select("groups(id, name, invite_code)");
 
-    if (error) {
-      setError(error.message);
-      return;
-    }
-
-    const foundGroups = (data ?? [])
-      .map((item) => item.groups)
-      .filter((group): group is FriendGroup => group !== null);
-
-    setGroups(foundGroups);
+  if (error) {
+    setError(error.message);
+    return;
   }
+
+  const foundGroups: FriendGroup[] = (data ?? [])
+    .flatMap((item) => {
+      const group = item.groups;
+
+      if (!group) return [];
+
+      return Array.isArray(group) ? group : [group];
+    });
+
+  setGroups(foundGroups);
+}
 
   useEffect(() => {
     if (user) {
